@@ -651,3 +651,32 @@ def test_connect_adds_bypass_cache_column_to_old_and_fresh_db(tmp_path, monkeypa
             assert conn.execute("SELECT bypass_cache FROM feeds").fetchone()[0] is None
         finally:
             conn.close()
+
+
+def test_connect_migrates_existing_db_missing_linkding_columns(tmp_path, monkeypatch):
+    """A DB from before the Linkding write-back gains its columns on connect()."""
+    monkeypatch.setenv("PINTXOS_DATA_DIR", str(tmp_path))
+    old_conn = sqlite3.connect(db_path())
+    old_conn.executescript(
+        """
+        CREATE TABLE feeds (id INTEGER PRIMARY KEY, url TEXT UNIQUE NOT NULL, title TEXT,
+            created_at TEXT, last_polled_at TEXT, last_error TEXT);
+        CREATE TABLE items (id INTEGER PRIMARY KEY,
+            feed_id INTEGER REFERENCES feeds(id) ON DELETE CASCADE,
+            guid TEXT NOT NULL, link TEXT NOT NULL, original_title TEXT, published_at TEXT,
+            headline TEXT, summary TEXT, fallback INTEGER DEFAULT 0, created_at TEXT,
+            UNIQUE(feed_id, guid));
+        """
+    )
+    old_conn.commit()
+    old_conn.close()
+    for _ in range(2):  # the second connect() must be a no-op
+        conn = connect()
+        try:
+            feed_cols = [r["name"] for r in conn.execute("PRAGMA table_info(feeds)")]
+            item_cols = [r["name"] for r in conn.execute("PRAGMA table_info(items)")]
+        finally:
+            conn.close()
+        assert feed_cols.count("linkding_writeback") == 1
+        assert feed_cols.count("linkding_error") == 1
+        assert item_cols.count("linkding_sync") == 1

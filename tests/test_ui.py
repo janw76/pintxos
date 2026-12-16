@@ -464,9 +464,10 @@ def test_settings_main_form_has_all_fields_and_per_card_save():
         "model", "fallback_model", "local_llm_url", "api_key", "openrouter_api_key",
         "poll_minutes", "items_per_feed", "warn_at", "warn_hard_at", "full_text",
         "respect_language", "filter_ads", "ad_title_patterns", "ad_keep_patterns",
+            "linkding_url", "linkding_token",
     ):
         assert f'name="{name}"' in form
-    assert form.count(">Save</button>") == 4
+    assert form.count(">Save</button>") == 5
 
 
 def test_settings_cookies_redirects_back_to_paywall_tab():
@@ -501,6 +502,7 @@ def test_settings_page_has_jump_nav_info_buttons_and_all_fields():
         "model", "fallback_model", "local_llm_url", "api_key", "openrouter_api_key",
         "poll_minutes", "items_per_feed", "warn_at", "warn_hard_at", "full_text",
         "respect_language", "filter_ads", "ad_title_patterns", "ad_keep_patterns",
+            "linkding_url", "linkding_token",
         "remove_all", "cookies",
     ):
         assert f'name="{name}"' in page
@@ -4190,3 +4192,207 @@ def test_feed_edit_model_field_renders_dropdown_wiring(monkeypatch):
     for attr in ("data-model-search", 'role="combobox"', 'aria-controls="feed_model-list"', 'autocomplete="off"', "placeholder="):
         assert attr in tag
     assert page.count("/api/models?q=") == 1
+
+
+# --- Linkding settings ---------------------------------------------------------------
+
+_LD_TOKEN = "fake-linkding-token-0001"
+
+
+def _ld_post(c, **extra):
+    data = {
+        "model": "local:test",
+        "poll_minutes": "30",
+        "items_per_feed": "50",
+        **extra,
+    }
+    return c.post("/settings", data=data, follow_redirects=False)
+
+
+def test_settings_page_shows_linkding_section():
+    with TestClient(app) as c:
+        html = c.get("/settings").text
+    assert 'id="linkding"' in html
+    assert 'name="linkding_url"' in html
+    assert 'name="linkding_token"' in html
+    assert "switched on per feed" in html
+
+
+def test_settings_linkding_save_stores_address_and_token_never_rendered():
+    with TestClient(app) as c:
+        resp = _ld_post(c, linkding_url="http://ld:9090/", linkding_token=_LD_TOKEN)
+        assert resp.status_code == 303
+        assert "err=" not in resp.headers["location"]
+        html = c.get("/settings").text
+    assert get_setting("LINKDING_URL") == "http://ld:9090/"
+    assert get_setting("LINKDING_API_TOKEN") == _LD_TOKEN
+    assert 'value="http://ld:9090/"' in html
+    assert _LD_TOKEN not in html
+    assert 'placeholder="unchanged"' in html
+
+
+def test_settings_linkding_empty_token_keeps_stored_and_empty_address_clears():
+    with TestClient(app) as c:
+        _ld_post(c, linkding_url="http://ld", linkding_token=_LD_TOKEN)
+        resp = _ld_post(c, linkding_url="", linkding_token="")
+        assert "err=" not in resp.headers["location"]
+    assert get_setting("LINKDING_API_TOKEN") == _LD_TOKEN
+    assert get_setting("LINKDING_URL") is None
+
+
+def test_settings_linkding_env_pinned_disabled_and_not_overwritten(monkeypatch):
+    monkeypatch.setenv("LINKDING_URL", "http://env-ld")
+    monkeypatch.setenv("LINKDING_API_TOKEN", "fake-env-token-0002")
+    with TestClient(app) as c:
+        html = c.get("/settings").text
+        assert "fake-env-token-0002" not in html
+        assert re.search(r'id="linkding_url"[^>]*disabled', html)
+        assert re.search(r'id="linkding_token"[^>]*disabled', html)
+        resp = _ld_post(c, linkding_url="http://other", linkding_token=_LD_TOKEN)
+        assert "err=" not in resp.headers["location"]
+    monkeypatch.delenv("LINKDING_URL")
+    monkeypatch.delenv("LINKDING_API_TOKEN")
+    assert get_setting("LINKDING_URL") is None
+    assert get_setting("LINKDING_API_TOKEN") is None
+
+
+def test_settings_linkding_bad_address_rejected_nothing_saved():
+    with TestClient(app) as c:
+        resp = _ld_post(c, linkding_url="ld.example.com", linkding_token=_LD_TOKEN)
+        assert resp.status_code == 303
+        assert "err=" in resp.headers["location"]
+    assert get_setting("LINKDING_URL") is None
+    assert get_setting("LINKDING_API_TOKEN") is None
+    assert get_setting("PINTXOS_MODEL") != "local:test"
+
+
+def test_settings_linkding_address_without_host_rejected_nothing_saved():
+    with TestClient(app) as c:
+        resp = _ld_post(c, linkding_url="http://", linkding_token=_LD_TOKEN)
+        assert resp.status_code == 303
+        assert "err=" in resp.headers["location"]
+    assert get_setting("LINKDING_URL") is None
+    assert get_setting("LINKDING_API_TOKEN") is None
+
+
+@pytest.mark.parametrize("blank", ["   ", "\t", "\n", " \t\n "])
+def test_settings_linkding_whitespace_token_keeps_stored(blank):
+    with TestClient(app) as c:
+        _ld_post(c, linkding_url="http://ld", linkding_token=_LD_TOKEN)
+        _ld_post(c, linkding_url="http://ld", linkding_token=blank)
+    assert get_setting("LINKDING_API_TOKEN") == _LD_TOKEN
+
+
+# --- Per-feed Linkding write-back ----------------------------------------------------
+
+
+def _ld_configure(monkeypatch):
+    monkeypatch.setenv("LINKDING_URL", "http://ld:9090")
+    monkeypatch.setenv("LINKDING_API_TOKEN", _LD_TOKEN)
+
+
+def _ld_feed(c, **cols):
+    c.post("/feeds", data={"url": "https://example.com/feed.xml"}, follow_redirects=False)
+    with db() as conn:
+        for col, val in cols.items():
+            conn.execute(f"UPDATE feeds SET {col} = ? WHERE id = 1", (val,))
+
+
+def _ld_stored():
+    with db() as conn:
+        return conn.execute("SELECT linkding_writeback FROM feeds WHERE id = 1").fetchone()[0]
+
+
+def test_feed_edit_shows_linkding_option_reflecting_stored_value(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    _ld_configure(monkeypatch)
+    with TestClient(app) as c:
+        _ld_feed(c)
+        off = c.get("/feeds/1").text
+        _ld_feed_on = c.post("/feeds/1", data={"linkding_writeback": "1"}, follow_redirects=False)
+        on = c.get("/feeds/1").text
+    assert 'id="linkding"' in off and "Write back to Linkding" in off
+    assert 'name="linkding_writeback" value="0" checked' in off
+    assert 'name="linkding_writeback" value="1" checked' not in off
+    assert 'name="linkding_writeback" value="1" checked' in on
+    assert 'name="linkding_writeback" value="0" checked' not in on
+    # the option lives inside the form whose Save submits it
+    form = re.search(r'<form id="feed-form".*?</form>', on, re.S).group(0)
+    assert 'name="linkding_writeback"' in form
+
+
+def test_feed_edit_saves_linkding_on_and_off(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    _ld_configure(monkeypatch)
+    with TestClient(app) as c:
+        _ld_feed(c)
+        c.post("/feeds/1", data={"linkding_writeback": "1"}, follow_redirects=False)
+        assert _ld_stored() == 1
+        c.post("/feeds/1", data={"linkding_writeback": "0"}, follow_redirects=False)
+        assert _ld_stored() in (None, 0)
+
+
+def test_feed_edit_hides_linkding_option_when_not_configured(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    with TestClient(app) as c:
+        _ld_feed(c)
+        page = c.get("/feeds/1").text
+    assert "linkding_writeback" not in page
+    assert "Write back to Linkding" not in page
+    assert 'href="#linkding"' not in page
+
+
+def test_feed_edit_save_without_field_keeps_stored_linkding_writeback(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    with TestClient(app) as c:
+        _ld_feed(c, linkding_writeback=1)
+        resp = c.post("/feeds/1", data={"title": "T", "bypass_cache": ""}, follow_redirects=False)
+        assert resp.status_code == 303 and "err=" not in resp.headers["location"]
+        assert _ld_stored() == 1
+
+
+def test_feed_edit_rejects_invalid_linkding_value(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    _ld_configure(monkeypatch)
+    with TestClient(app) as c:
+        _ld_feed(c, linkding_writeback=1)
+        for bad in ("7", "yes"):
+            resp = c.post("/feeds/1", data={"linkding_writeback": bad}, follow_redirects=False)
+            assert resp.status_code == 303 and resp.headers["location"].startswith("/feeds/1?err=")
+        assert _ld_stored() == 1
+
+
+def test_feed_edit_shows_linkding_error_escaped_only_when_set(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    _ld_configure(monkeypatch)
+    with TestClient(app) as c:
+        _ld_feed(c, linkding_writeback=1)
+        clean = c.get("/feeds/1").text
+        with db() as conn:
+            conn.execute("UPDATE feeds SET linkding_error = ? WHERE id = 1", ("Linkding answered 401 <b>x</b>",))
+        page = c.get("/feeds/1").text
+    assert "Linkding write-back" not in clean.split('id="status"')[1]
+    status = page.split('id="status"')[1]
+    assert "Linkding write-back" in status and "Linkding answered 401 &lt;b&gt;x&lt;/b&gt;" in status
+    assert "<b>x</b>" not in page
+
+
+@pytest.mark.parametrize("writeback", [None, 0])
+def test_feed_edit_hides_linkding_error_when_option_off(monkeypatch, writeback):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    _ld_configure(monkeypatch)
+    with TestClient(app) as c:
+        _ld_feed(c, linkding_writeback=writeback, linkding_error="Linkding answered 401")
+        page = c.get("/feeds/1").text
+    assert "Linkding write-back" not in page.split('id="status"')[1]
+    assert "Linkding answered 401" not in page
+
+
+def test_feed_edit_hides_linkding_error_when_not_configured(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    with TestClient(app) as c:
+        _ld_feed(c, linkding_writeback=1, linkding_error="Linkding answered 401")
+        page = c.get("/feeds/1").text
+    assert "Linkding write-back" not in page
+    assert "Linkding answered 401" not in page
+    assert "linkding" not in page.lower()

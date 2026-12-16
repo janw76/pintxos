@@ -4373,3 +4373,164 @@ def test_poll_all_skips_never_polled_feeds(monkeypatch):
     monkeypatch.setattr(poll, "poll_feed", lambda fid: polled.append(fid) or True)
     poll.poll_all()
     assert polled == [1]
+
+
+# --- Linkding write-back call site -------------------------------------------------------
+
+
+@pytest.fixture
+def sync_calls(monkeypatch):
+    seen = []
+    monkeypatch.setattr(poll.linkding, "sync_feed", lambda fid, **kw: seen.append(fid))
+    return seen
+
+
+def test_poll_runs_linkding_pass_when_no_new_entries(feed_id, calls, sync_calls):
+    poll.poll_feed(feed_id)
+    sync_calls.clear()
+    assert poll.poll_feed(feed_id) is True  # nothing new this time
+    assert sync_calls == [feed_id]
+
+
+def test_poll_writes_pending_items_when_no_new_entries(feed_id, calls, monkeypatch):
+    monkeypatch.setenv("LINKDING_URL", "http://ld.test")
+    monkeypatch.setenv("LINKDING_API_TOKEN", "tok")
+    monkeypatch.setattr(poll, "fetch_article", lambda link: ("article text " * 30, "ok", []))
+    set_feed(feed_id, linkding_writeback=1)
+    looked_up = []
+    monkeypatch.setattr(
+        poll.linkding, "find_bookmark", lambda url, **kw: looked_up.append(url) or None
+    )
+    poll.poll_feed(feed_id)
+    first = len(looked_up)
+    assert first > 0
+    with db() as conn:
+        conn.execute("UPDATE items SET linkding_sync = NULL")
+    poll.poll_feed(feed_id)  # no new entries, pending items still get written
+    assert len(looked_up) == 2 * first
+
+
+def test_poll_runs_linkding_pass_when_fetch_fails(feed_id, monkeypatch, sync_calls):
+    monkeypatch.setattr(poll, "_get", lambda url: FakeResponse(b"nope", status_code=503))
+    poll.poll_feed(feed_id)
+    assert sync_calls == [feed_id]
+    assert "503" in feed_row(feed_id)["last_error"]
+
+
+def test_linkding_pass_exception_does_not_change_poll_result(feed_id, calls, monkeypatch):
+    def boom(fid):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(poll.linkding, "sync_feed", boom)
+    assert poll.poll_feed(feed_id) is True
+    assert feed_row(feed_id)["last_error"] is None
+
+
+def test_linkding_pass_runs_after_missing_key_early_return(feed_id, calls, monkeypatch, sync_calls):
+    def boom(*_args, **_kwargs):
+        raise MissingApiKey("ANTHROPIC_API_KEY not set")
+
+    monkeypatch.setattr(poll, "summarize", boom)
+    assert poll.poll_feed(feed_id) is False  # the early return of _poll_feed
+    assert "ANTHROPIC_API_KEY" in feed_row(feed_id)["last_error"]
+    assert sync_calls == [feed_id]
+
+
+@pytest.fixture
+def linkding_on(monkeypatch):
+    monkeypatch.setenv("LINKDING_URL", "http://ld.test")
+    monkeypatch.setenv("LINKDING_API_TOKEN", "tok")
+
+
+def _seed_pending(feed_id, monkeypatch):
+    """One poll with writing off, so the items exist and stay pending for a later pass."""
+    monkeypatch.setattr(poll, "fetch_article", lambda link: ("article text " * 30, "ok", []))
+    poll.poll_feed(feed_id)
+    poll._status.clear()
+
+
+def test_status_while_linkding_pass_runs(feed_id, calls, linkding_on, monkeypatch):
+    _seed_pending(feed_id, monkeypatch)
+    set_feed(feed_id, linkding_writeback=1)
+    seen = []
+    monkeypatch.setattr(
+        poll.linkding, "find_bookmark", lambda url, **kw: seen.append(poll._status.get(feed_id))
+    )
+    poll.poll_feed(feed_id)
+    assert seen and set(seen) == {"Writing to Linkding…"}
+    assert feed_id not in poll._status
+
+
+def test_poll_click_during_linkding_pass_leaves_no_queued(
+    feed_id, calls, linkding_on, monkeypatch
+):
+    _seed_pending(feed_id, monkeypatch)
+    set_feed(feed_id, linkding_writeback=1)
+    monkeypatch.setattr(poll.scheduler, "add_job", lambda *a, **k: None)
+    during = []
+
+    def find(url, **kw):
+        poll.poll_one(feed_id)  # the user clicks Poll while the pass runs
+        during.append(poll._status.get(feed_id))
+
+    monkeypatch.setattr(poll.linkding, "find_bookmark", find)
+    poll.poll_feed(feed_id)
+    assert during and set(during) == {"Writing to Linkding…"}
+    assert feed_id not in poll._status
+
+
+def test_queued_set_late_in_wrapper_tail_is_cleared(feed_id, calls, monkeypatch):
+    def fake_sync(fid, **kw):
+        poll._status[fid] = "Queued"
+
+    monkeypatch.setattr(poll.linkding, "sync_feed", fake_sync)
+    poll.poll_feed(feed_id)
+    assert feed_id not in poll._status
+
+
+def test_no_linkding_status_when_writeback_off(feed_id, calls, linkding_on, monkeypatch):
+    _seed_pending(feed_id, monkeypatch)
+    seen = []
+    monkeypatch.setattr(
+        poll.linkding, "find_bookmark", lambda url, **kw: seen.append(url)
+    )
+    statuses = []
+    monkeypatch.setattr(poll, "_status", _Spy(statuses))
+    poll.poll_feed(feed_id)
+    assert not seen
+    assert "Writing to Linkding…" not in statuses
+
+
+def test_no_linkding_status_when_not_configured(feed_id, calls, monkeypatch):
+    _seed_pending(feed_id, monkeypatch)
+    set_feed(feed_id, linkding_writeback=1)
+    statuses = []
+    monkeypatch.setattr(poll, "_status", _Spy(statuses))
+    poll.poll_feed(feed_id)
+    assert "Writing to Linkding…" not in statuses
+
+
+class _Spy(dict):
+    """A _status stand-in that records every value ever written."""
+
+    def __init__(self, record):
+        super().__init__()
+        self.record = record
+
+    def __setitem__(self, key, value):
+        self.record.append(value)
+        super().__setitem__(key, value)
+
+
+def test_status_cleared_and_result_kept_when_pass_raises(feed_id, calls, linkding_on, monkeypatch):
+    _seed_pending(feed_id, monkeypatch)
+    set_feed(feed_id, linkding_writeback=1)
+
+    def sync(fid, **kw):
+        kw["on_work"]()
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(poll.linkding, "sync_feed", sync)
+    assert poll.poll_feed(feed_id) is True
+    assert feed_id not in poll._status
+    assert feed_row(feed_id)["last_error"] is None

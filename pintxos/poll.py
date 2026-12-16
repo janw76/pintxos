@@ -18,7 +18,7 @@ import trafilatura
 from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from pintxos import adfilter, feed_out, feedstats, llm, pagemarkers, topics
+from pintxos import adfilter, feed_out, feedstats, linkding, llm, pagemarkers, topics
 from pintxos.config import DEFAULTS, get_setting, is_truthy
 from pintxos.cookies import get_jar, has_cookies_for, save_jar
 from pintxos.db import db, now
@@ -71,6 +71,9 @@ _status: dict[int, str] = {}
 # Sentinel written by retry_one/summarize_one/poll_one while a manual job is queued
 # but hasn't started running yet.
 _QUEUED = "Queued"
+# Shown while the Linkding write-back pass has work to do for a feed. Keeps the entry
+# non-empty so a Poll click during the pass (setdefault) cannot leave a stale "Queued".
+_WRITING = "Writing to Linkding…"
 # ponytail: these become settings if Jan wants to tune the OPML import spread.
 IMPORT_IMMEDIATE = 5
 IMPORT_SPACING = timedelta(minutes=2)
@@ -695,7 +698,24 @@ def _retry_held(
 
 
 def poll_feed(feed_id: int) -> bool:
-    """Poll one feed. Returns False if the whole run should stop (no API key)."""
+    """Poll one feed, then run the Linkding write-back pass for it.
+
+    Returns False if the whole run should stop (no API key). The pass runs after every
+    poll, whatever happened (new entries, none, fetch failure, early return), and can
+    neither raise nor change the result or last_error.
+    """
+    try:
+        return _poll_feed(feed_id)
+    finally:
+        try:
+            linkding.sync_feed(feed_id, on_work=lambda: _status.__setitem__(feed_id, _WRITING))
+        except Exception:
+            log.exception("linkding write-back for feed %s blew up", feed_id)
+        finally:
+            _status.pop(feed_id, None)
+
+
+def _poll_feed(feed_id: int) -> bool:
     until = paused_until()
     if until is not None and until > datetime.now(UTC):
         log.info("paused until %s", until.isoformat())

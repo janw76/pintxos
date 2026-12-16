@@ -42,6 +42,7 @@
 <nav class="set-nav" aria-label="Settings sections">
   <a href="#ai">AI model</a>
   <a href="#keys">API keys</a>
+  <a href="#linkding">Linkding</a>
   <a href="#polling">Polling</a>
   <a href="#filters">Filters</a>
   <a href="#paywall">Paywall</a>
@@ -101,6 +102,30 @@
       {% else %}
         <input type="password" id="openrouter_api_key" name="openrouter_api_key" value="" placeholder="{% if openrouter_key_last4 %}unchanged{% else %}sk-or-...{% endif %}">
         {% if openrouter_key_last4 %}<div class="muted">Set (••••{{ openrouter_key_last4 }})</div>{% endif %}
+      {% endif %}
+    </div>
+    <div class="set-actions"><button type="submit" class="btn-primary">Save</button></div>
+  </section>
+
+  <section class="set-card" id="linkding" aria-labelledby="linkding-h">
+    <h2 id="linkding-h">Linkding</h2>
+    <p class="muted">Writes each summary into the matching Linkding bookmark; switched on per feed.</p>
+    <div class="field">
+      <label for="linkding_url">Linkding address</label>
+      {% if linkding_url_env %}
+        <input type="text" id="linkding_url" name="linkding_url" value="{{ linkding_url }}" disabled>
+        <div class="muted">Set via LINKDING_URL environment variable</div>
+      {% else %}
+        <input type="text" id="linkding_url" name="linkding_url" value="{{ linkding_url }}" placeholder="https://linkding.example.com">
+      {% endif %}
+    </div>
+    <div class="field">
+      <label for="linkding_token">Linkding API token</label>
+      {% if linkding_token_env %}
+        <input type="password" id="linkding_token" name="linkding_token" value="" disabled>
+        <div class="muted">Set via LINKDING_API_TOKEN environment variable (recommended)</div>
+      {% else %}
+        <input type="password" id="linkding_token" name="linkding_token" value="" placeholder="{% if linkding_token_stored %}unchanged{% endif %}">
       {% endif %}
     </div>
     <div class="set-actions"><button type="submit" class="btn-primary">Save</button></div>

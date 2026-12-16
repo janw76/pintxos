@@ -43,6 +43,7 @@ Same story, no guessing games. Sanity restored. Point Pintxøs at a feed once, a
 - **Topic mute.** Tick any of 17 media categories (arts, sport, health, weather, ...) to mute them entirely.
 - **Volume warning and daily budget.** A feed that produces an unusually high number of summaries gets a warning article in its output feed, once per day. Set a per-feed daily limit if you want a hard cap.
 - **Bypass feed cache.** Some publishers' CDNs keep serving a stale feed: the London Review of Books caches its RSS for 14 days but publishes fortnightly, so new issues arrive late or not at all. Switch this on from the Feed fetch tab on the feed's page and each poll adds `_pintxos=<unix time>` to the feed URL, keeping any query parameters it already has. Off by default; article fetches are unaffected.
+- **Linkding write-back.** Add your Linkding's own RSS feed to Pintxøs and each bookmarked link gets summarized; Pintxøs then writes the headline, summary and full text back onto the bookmark. Off by default, per feed; see [Linkding write-back](#linkding-write-back).
 - **Copy and share.** Every feed item links to a page with one-tap Copy (rich text: bold headline, italic stats, small model name; plain text for iMessage/WhatsApp) and Share buttons, so you can pass an article on from a mobile feed reader.
 
 ## How to use it
@@ -177,6 +178,8 @@ set per feed).
 | `PINTXOS_HOST` | `127.0.0.1` | Host/interface the server binds to. The Docker image sets `PINTXOS_HOST=0.0.0.0`. |
 | `PINTXOS_PORT` | `8000` | Port the server binds to. |
 | `PINTXOS_IMPERSONATE` | `safari17_0` | curl_cffi browser TLS/HTTP fingerprint used for all fetches, so Cloudflare-fronted sites accept the request. Set empty to disable impersonation (uses the Pintxøs User-Agent instead). A comma-separated list is tried in turn when Cloudflare challenges a request, e.g. `safari17_0,safari17_2_ios`. |
+| `LINKDING_URL` | *(none)* | Address of your Linkding, e.g. `http://linkding:9090`. Together with `LINKDING_API_TOKEN` it makes the per-feed "Write back to Linkding" option available. Also on the Settings page ("Linkding"). See "Linkding write-back". |
+| `LINKDING_API_TOKEN` | *(none)* | Linkding REST API token (Linkding's Settings > Integrations), not the feed token. Also on the Settings page. |
 | `PINTXOS_NO_SCHEDULER` | *(unset)* | Set to `1` to disable polling entirely, periodic **and** manual (Poll now queues forever). For tests and CI only. For a local run without periodic polls, set `PINTXOS_POLL_MINUTES=1440` instead. |
 
 The ad filter toggle and extra patterns can also be changed on the Settings page unless the corresponding environment variable is set.
@@ -280,6 +283,53 @@ matched against the topics you've ticked to mute.
 IPTC Media Topics vocabulary © IPTC (https://iptc.org/), used under CC BY 4.0.
 Icons from Lucide (https://lucide.dev/), used under the ISC license.
 
+### Linkding write-back
+
+[Linkding](https://github.com/sissbruecker/linkding) is a self-hosted bookmark
+manager. Pintxøs can write its results back onto your Linkding bookmarks, so
+every bookmark you save carries a headline, a summary and the full text.
+
+Setup:
+
+1. In Linkding, open Settings > Integrations and copy the REST API token. This
+   is not the feed token that appears in Linkding's feed URLs.
+2. Set `LINKDING_URL` (e.g. `http://linkding:9090`) and `LINKDING_API_TOKEN`, or
+   fill in the "Linkding" section on Pintxøs's Settings page.
+3. Add Linkding's own RSS feed to Pintxøs, so every bookmarked link gets
+   summarized. Linkding's feed lists the newest 100 bookmarks by default.
+4. On that feed's Linkding tab, switch "Write back to Linkding" On. The tab only
+   appears once both settings are set.
+
+What is written, after every poll of a feed with the option on, for each item
+that has a summary:
+
+- **Title:** the Pintxøs headline (cut to 512 characters).
+- **Description:** the summary.
+- **Notes:** the article's original title, a blank line, then the full text as
+  plain text. The notes as a whole (original title, blank line and text) are
+  capped at 200,000 characters.
+- **Tags:** the item's topic is added. This needs topic classification switched
+  on for the feed (see [Topic mute](#topic-mute)).
+
+Details:
+
+- Only a bookmark whose URL equals the item's link is updated. Pintxøs never
+  creates a bookmark, and skips missing or archived ones. An item with no
+  bookmark, or only an archived one, at that moment counts as done for its current version and is not
+  looked up again until its headline, summary, text or topic changes, so
+  bookmarking a link after Pintxøs has summarized it does not write anything
+  by itself.
+- Title, description and notes are overwritten, including what you wrote there.
+  Tags are only added; none is ever removed.
+- A summary built without fetching the page (blocked, paywalled or failed
+  fetch) is not written.
+- Each item is written once, and again only when its headline, summary, text or
+  topic changes.
+- At most 25 bookmarks are written per poll, so a long list fills in over a few
+  polls. Switching the option on also fills in items already summarized.
+- A failure never affects the poll; the item is retried on a later poll. The
+  last error shows on the feed's Status tab.
+
 ### Volume warning and daily budget
 
 A feed that starts producing an unusual number of summaries in a day is
@@ -318,7 +368,10 @@ file is equivalent to being logged in to those sites and is stored
 unencrypted in the data directory, so keep it on a private machine and
 remove it once you stop using it (a site's login on the feed's Paywall tab,
 all of them with "Remove all saved logins" on Settings); it's meant for reading with
-your own account, so check the publisher's terms.
+your own account, so check the publisher's terms. Because there is no login,
+anyone who can reach the UI can change the Linkding address and would receive
+the Linkding token on the next write-back; this is the same exposure as the
+local model URL and key.
 
 ## API keys
 
