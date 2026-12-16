@@ -10,6 +10,9 @@ DEFAULTS: dict[str, str | None] = {
     "PINTXOS_DATA_DIR": "./data",
     "ANTHROPIC_API_KEY": None,
     "OPENROUTER_API_KEY": None,
+    # Optional Linkding bookmark manager: base address and API access token.
+    "LINKDING_URL": None,
+    "LINKDING_API_TOKEN": None,
     "PINTXOS_MODEL": "z-ai/glm-5.3-flash",
     "PINTXOS_POLL_MINUTES": "30",
     "PINTXOS_ITEMS_PER_FEED": "50",

@@ -12,6 +12,8 @@ def _isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("PINTXOS_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("LINKDING_URL", raising=False)
+    monkeypatch.delenv("LINKDING_API_TOKEN", raising=False)
     monkeypatch.setenv("PINTXOS_NO_SCHEDULER", "1")  # never start a real poller in tests
     # A developer's shell env can pin these; strip them so default-behavior tests
     # (filter off, no extra patterns) aren't at the mercy of the ambient environment.
