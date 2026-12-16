@@ -29,7 +29,9 @@ CREATE TABLE IF NOT EXISTS feeds (
     warn_volume INTEGER,
     daily_budget INTEGER,
     model TEXT,
-    bypass_cache INTEGER
+    bypass_cache INTEGER,
+    linkding_writeback INTEGER,
+    linkding_error TEXT
 );
 
 CREATE TABLE IF NOT EXISTS items (
@@ -56,6 +58,7 @@ CREATE TABLE IF NOT EXISTS items (
     summarize_error TEXT,
     excerpt TEXT,
     model_fallback INTEGER NOT NULL DEFAULT 0,
+    linkding_sync TEXT,
     UNIQUE(feed_id, guid)
 );
 
@@ -120,6 +123,11 @@ def connect() -> sqlite3.Connection:
         # NULL/0 = fetch the feed URL as-is; 1 = add a changing query parameter so a
         # CDN cache is bypassed.
         ("bypass_cache", "INTEGER"),
+        # 1 = after each poll, write the summaries back to the matching Linkding bookmarks;
+        # NULL/0 = off.
+        ("linkding_writeback", "INTEGER"),
+        # Short message of the last failed Linkding write-back pass. NULL = no failure.
+        ("linkding_error", "TEXT"),
     ):
         if name not in cols:
             conn.execute(f"ALTER TABLE feeds ADD COLUMN {name} {ddl}")
@@ -156,6 +164,9 @@ def connect() -> sqlite3.Connection:
         ("excerpt", "TEXT"),
         # 1 = this row's summary was produced by the fallback model, not the primary one.
         ("model_fallback", "INTEGER NOT NULL DEFAULT 0"),
+        # Fingerprint of what was last written to Linkding (or settled as skipped).
+        # NULL = never written.
+        ("linkding_sync", "TEXT"),
     ):
         if name not in item_cols:
             conn.execute(f"ALTER TABLE items ADD COLUMN {name} {ddl}")

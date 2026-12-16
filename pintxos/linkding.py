@@ -6,14 +6,28 @@ LinkdingError; its message is short and never contains the access token.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
+from collections.abc import Callable
 from urllib.parse import quote, urlsplit
 
 import httpx
 
 from pintxos.config import get_setting
+from pintxos.db import db
+
+log = logging.getLogger(__name__)
 
 # Seconds. The look-up makes Linkding fetch the page's metadata, which can take a while.
 TIMEOUT = 30.0
+
+# ponytail: look-ups per pass; a big backlog (e.g. right after switching the option on)
+# drains over several polls instead of one very long pass.
+MAX_LOOKUPS_PER_PASS = 25
+TITLE_MAX = 512
+# Characters of the notes field (original title + full text); the rest of the text is cut.
+NOTES_MAX = 200_000
 
 
 class LinkdingError(Exception):
@@ -126,4 +140,125 @@ def update_bookmark(
         },
         parse_json=False,
         transport=transport,
+    )
+
+
+def _title(item) -> str | None:
+    """The title to write, or None when the bookmark's current title should stay."""
+    return (item["headline"] or "").strip()[:TITLE_MAX] or (
+        (item["original_title"] or "").strip()[:TITLE_MAX] or None
+    )
+
+
+def _notes(item) -> str:
+    parts = [p for p in ((item["original_title"] or "").strip(), item["text"] or "") if p]
+    return "\n\n".join(parts)[:NOTES_MAX]
+
+
+def _fingerprint(item) -> str:
+    payload = [_title(item), item["summary"], _notes(item), item["topic"]]
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+
+def _store(item_id: int, fingerprint: str) -> None:
+    with db() as conn:
+        conn.execute("UPDATE items SET linkding_sync = ? WHERE id = ?", (fingerprint, item_id))
+
+
+def _set_error(feed_id: int, message: str | None) -> None:
+    with db() as conn:
+        conn.execute("UPDATE feeds SET linkding_error = ? WHERE id = ?", (message, feed_id))
+
+
+def _write_item(item, *, transport) -> bool:
+    """Look up and update one item's bookmark. True when written, False when skipped."""
+    bookmark = find_bookmark(item["link"], transport=transport) if item["link"] else None
+    if bookmark is None or bookmark.get("is_archived"):
+        return False
+    tags = list(bookmark.get("tag_names") or [])
+    topic = item["topic"]
+    if topic and topic.lower() not in {t.lower() for t in tags}:
+        tags.append(topic)
+    update_bookmark(
+        bookmark["id"],
+        title=_title(item) or bookmark.get("title") or "",
+        description=item["summary"] or "",
+        notes=_notes(item),
+        tag_names=tags,
+        transport=transport,
+    )
+    return True
+
+
+def sync_feed(
+    feed_id: int,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    on_work: Callable[[], None] | None = None,
+) -> None:
+    """Write summarized items of `feed_id` back to their Linkding bookmarks.
+
+    Driven by stored state: an item is pending when the fingerprint of what would be written
+    differs from items.linkding_sync. Never raises; failures go to feeds.linkding_error.
+    `on_work`, if given, is called once just before the first look-up, and only when there
+    is something to write (so callers can show a status for a pass that does work).
+    """
+    try:
+        _sync_feed(feed_id, transport, on_work)
+    except Exception:
+        log.exception("linkding write-back for feed %s failed", feed_id)
+
+
+def _sync_feed(
+    feed_id: int,
+    transport: httpx.BaseTransport | None,
+    on_work: Callable[[], None] | None = None,
+) -> None:
+    if not configured():
+        return
+    with db() as conn:
+        feed = conn.execute(
+            "SELECT linkding_writeback FROM feeds WHERE id = ?", (feed_id,)
+        ).fetchone()
+        if feed is None or feed["linkding_writeback"] != 1:
+            return
+        rows = conn.execute(
+            "SELECT id, link, original_title, headline, summary, text, topic, linkding_sync"
+            " FROM items WHERE feed_id = ? AND summary IS NOT NULL AND fallback = 0"
+            " ORDER BY COALESCE(published_at, '') DESC, id DESC",
+            (feed_id,),
+        ).fetchall()
+    # no transaction is open below: look-ups can take seconds
+    pending = []
+    for row in rows:
+        fingerprint = _fingerprint(row)
+        if fingerprint != row["linkding_sync"]:
+            pending.append((row, fingerprint))
+    if pending and on_work is not None:
+        on_work()
+    written = skipped = failed = 0
+    error: str | None = None
+    for row, fingerprint in pending[:MAX_LOOKUPS_PER_PASS]:
+        try:
+            if _write_item(row, transport=transport):
+                written += 1
+            else:
+                skipped += 1
+            _store(row["id"], fingerprint)
+        except LinkdingError as e:
+            failed += 1
+            error = str(e)
+            if e.status in (None, 401, 403):
+                break
+        except Exception:
+            log.exception("linkding write-back of item %s failed", row["id"])
+            failed += 1
+            error = "Linkding write-back failed unexpectedly"
+    _set_error(feed_id, error)
+    log.info(
+        "linkding write-back feed %s: %d written, %d skipped, %d failed",
+        feed_id,
+        written,
+        skipped,
+        failed,
     )
