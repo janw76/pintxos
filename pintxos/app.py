@@ -18,7 +18,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 import pintxos
-from pintxos import adfilter, dashboard, feed_out, feedstats, llm, openrouter_models
+from pintxos import adfilter, dashboard, feed_out, feedstats, linkding, llm, openrouter_models
 from pintxos.config import DEFAULTS, data_dir, get_setting, is_truthy
 from pintxos.cookies import (
     cookie_path,
@@ -887,6 +887,13 @@ def settings_page(request: Request) -> Response:
         openrouter_row = conn.execute(
             "SELECT value FROM settings WHERE key = ?", ("OPENROUTER_API_KEY",)
         ).fetchone()
+        linkding_url = get_setting("LINKDING_URL", conn) or ""
+        linkding_token_row = conn.execute(
+            "SELECT value FROM settings WHERE key = ?", ("LINKDING_API_TOKEN",)
+        ).fetchone()
+    linkding_url_env = env_pinned("LINKDING_URL")
+    linkding_token_env = env_pinned("LINKDING_API_TOKEN")
+    linkding_token_stored = bool(linkding_token_row and linkding_token_row["value"])
     env_key_set = env_pinned("ANTHROPIC_API_KEY")
     key_last4 = row["value"][-4:] if row and row["value"] else None
     openrouter_env_key_set = env_pinned("OPENROUTER_API_KEY")
@@ -929,6 +936,10 @@ def settings_page(request: Request) -> Response:
             "key_last4": key_last4,
             "openrouter_env_key_set": openrouter_env_key_set,
             "openrouter_key_last4": openrouter_key_last4,
+            "linkding_url": linkding_url,
+            "linkding_url_env": linkding_url_env,
+            "linkding_token_env": linkding_token_env,
+            "linkding_token_stored": linkding_token_stored,
             "filter_ads_on": filter_ads_on,
             "filter_ads_env": filter_ads_env,
             "full_text_on": full_text_on,
@@ -962,6 +973,8 @@ def save_settings(
     items_per_feed: str = Form(""),
     api_key: str = Form(""),
     openrouter_api_key: str = Form(""),
+    linkding_url: str = Form(""),
+    linkding_token: str = Form(""),
     filter_ads: str = Form(""),
     ad_title_patterns: str = Form(""),
     ad_keep_patterns: str = Form(""),
@@ -1041,6 +1054,16 @@ def save_settings(
     except ValueError as e:
         return _redirect("/settings", err=f"Invalid keep pattern: {e}")
 
+    linkding_url = linkding_url.strip()
+    if (
+        not env_pinned("LINKDING_URL")
+        and linkding_url
+        and not linkding.valid_address(linkding_url)
+    ):
+        return _redirect(
+            "/settings", err="Linkding address must start with http:// or https:// and name a host"
+        )
+
     model = model.strip()
     if not model:
         return _redirect("/settings", err="Model is required")
@@ -1085,6 +1108,13 @@ def save_settings(
         pairs.append(("ANTHROPIC_API_KEY", api_key))
     if openrouter_api_key and not env_pinned("OPENROUTER_API_KEY"):
         pairs.append(("OPENROUTER_API_KEY", openrouter_api_key))
+    if not env_pinned("LINKDING_URL"):
+        if linkding_url:
+            pairs.append(("LINKDING_URL", linkding_url))
+        else:
+            resets.append("LINKDING_URL")  # empty address clears the stored one
+    if linkding_token.strip() and not env_pinned("LINKDING_API_TOKEN"):
+        pairs.append(("LINKDING_API_TOKEN", linkding_token.strip()))
     # Disabled checkboxes/textareas aren't submitted by browsers, so when the
     # corresponding env var is set, the field is env-pinned: ignore it entirely.
     if not env_pinned("PINTXOS_FILTER_ADS"):
