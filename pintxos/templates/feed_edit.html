@@ -28,6 +28,7 @@
     <a href="#ads">Ad filter</a>
     <a href="#topics">Topic mute</a>
     <a href="#fetch">Feed fetch</a>
+    {% if linkding_configured %}<a href="#linkding">Linkding</a>{% endif %}
     <a href="#volume">Volume</a>
     <a href="#paywall">Paywall</a>
     <a href="#filtered">Filtered</a>
@@ -141,6 +142,23 @@
       <a href="/" class="cancel">Cancel</a>
     </div>
   </section>
+  {% if linkding_configured %}
+  <section class="set-card" id="linkding" aria-label="Linkding">
+    <h2>Linkding</h2>
+    <fieldset class="field">
+      <legend>Write back to Linkding</legend>
+      <div class="radios">
+        <label class="radio"><input type="radio" name="linkding_writeback" value="0" {% if feed.linkding_writeback != 1 %}checked{% endif %}> Off</label>
+        <label class="radio"><input type="radio" name="linkding_writeback" value="1" {% if feed.linkding_writeback == 1 %}checked{% endif %}> On</label>
+      </div>
+      <div class="muted">For every item Pintxøs summarizes, the Linkding bookmark with the same link gets the Pintxøs headline as title, the summary as description, the original title and full text as notes and the topic as a tag. Bookmarks are never created.</div>
+    </fieldset>
+    <div class="set-actions">
+      <button type="submit" class="btn-primary">Save</button>
+      <a href="/" class="cancel">Cancel</a>
+    </div>
+  </section>
+  {% endif %}
   <section class="set-card" id="volume" aria-label="Volume">
     <h2>Volume</h2>
     <fieldset class="field">
@@ -225,6 +243,7 @@
   <h2>Status</h2>
   <p>{% with fetch_status=fetch_status, info_prefix="fs-" ~ feed.id %}{% include "_fetch_status.html" %}{% endwith %}</p>
   <div class="muted">Summaries: {{ summaries_today }} paid today, {{ kept_today }} new items kept, {{ summaries_total }} total</div>
+  {% if linkding_configured and feed.linkding_writeback == 1 and feed.linkding_error %}<div class="muted">Linkding write-back (not the feed poll) failed: {{ feed.linkding_error }}</div>{% endif %}
   {% if item_stats['items'] %}<div class="muted">{{ item_stats['items'] }} items over {{ item_stats.days }} days ({{ item_stats.per_day|round(1) }}/day){% if item_stats.avg_words is not none %} · avg {{ item_stats.avg_words }} words per fetched article{% endif %}</div>{% endif %}
   {% if fallback_count > 0 %}
   <form method="post" action="/feeds/{{ feed.id }}/retry-fallback" class="retry-fallback">

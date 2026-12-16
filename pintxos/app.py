@@ -461,6 +461,7 @@ def feed_edit_page(request: Request, feed_id: int) -> Response:
             "topics": topics,
             "classified_total": classified_total,
             "classify_topics": feed["classify_topics"] or 0,
+            "linkding_configured": linkding.configured(),
             "mute_topics": mute_topics,
             "warn_volume": warn_volume,
             "daily_budget": daily_budget,
@@ -517,6 +518,7 @@ def feed_edit_save(
     respect_language: str = Form(""),
     classify_topics: str = Form(""),
     bypass_cache: str = Form(""),
+    linkding_writeback: str | None = Form(None),
     mute_topics: list[str] = Form([]),
     warn_volume: str = Form(""),
     daily_budget: str = Form(""),
@@ -534,6 +536,9 @@ def feed_edit_save(
         return _redirect(f"/feeds/{feed_id}", err="Invalid cache choice")
     if warn_volume not in ("", "0", "1"):
         return _redirect(f"/feeds/{feed_id}", err="Invalid warning choice")
+    # None = field not submitted (hidden option, stale tab): leave the stored value alone.
+    if linkding_writeback not in (None, "0", "1"):
+        return _redirect(f"/feeds/{feed_id}", err="Invalid Linkding choice")
 
     daily_budget_stripped = daily_budget.strip()
     if not daily_budget_stripped:
@@ -561,6 +566,9 @@ def feed_edit_save(
     classify_topics_value = int(classify_topics) if classify_topics else None
     warn_volume_value = int(warn_volume) if warn_volume else None
     bypass_cache_value = 1 if bypass_cache == "1" else None
+
+    writeback_changes = linkding_writeback is not None
+    writeback_value = 1 if linkding_writeback == "1" else None
 
     submitted_topics = set(mute_topics)
     mute_topics_ordered = [slug for slug, _name, _definition in TOPICS if slug in submitted_topics]
@@ -614,6 +622,11 @@ def feed_edit_save(
                 feed_id,
             ),
         )
+        if writeback_changes and cur.rowcount:
+            conn.execute(
+                "UPDATE feeds SET linkding_writeback = ? WHERE id = ?",
+                (writeback_value, feed_id),
+            )
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="feed not found")
 
