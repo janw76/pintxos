@@ -177,7 +177,7 @@ set per feed).
 | `PINTXOS_DATA_DIR` | `./data` | Directory for the SQLite database and `cookies.txt`. |
 | `PINTXOS_HOST` | `127.0.0.1` | Host/interface the server binds to. The Docker image sets `PINTXOS_HOST=0.0.0.0`. |
 | `PINTXOS_PORT` | `8000` | Port the server binds to. |
-| `PINTXOS_IMPERSONATE` | `safari17_0` | curl_cffi browser TLS/HTTP fingerprint used for all fetches, so Cloudflare-fronted sites accept the request. Set empty to disable impersonation (uses the Pintxøs User-Agent instead). A comma-separated list is tried in turn when Cloudflare challenges a request, e.g. `safari17_0,safari17_2_ios`. |
+| `PINTXOS_IMPERSONATE` | `chrome,safari,firefox` | curl_cffi browser TLS/HTTP fingerprint used for all fetches, so Cloudflare-fronted sites accept the request. Set empty to disable impersonation (uses the Pintxøs User-Agent instead). A comma-separated list is tried in turn when Cloudflare challenges a request, e.g. `chrome,safari_ios`. A name without a version, such as `chrome`, `safari`, `firefox` or `safari_ios`, means the newest profile of that browser the installed curl_cffi knows. |
 | `LINKDING_URL` | *(none)* | Address of your Linkding, e.g. `http://linkding:9090`. Together with `LINKDING_API_TOKEN` it makes the per-feed "Write back to Linkding" option available. Also on the Settings page ("Linkding"). See "Linkding write-back". |
 | `LINKDING_API_TOKEN` | *(none)* | Linkding REST API token (Linkding's Settings > Integrations), not the feed token. Also on the Settings page. |
 | `PINTXOS_NO_SCHEDULER` | *(unset)* | Set to `1` to disable polling entirely, periodic **and** manual (Poll now queues forever). For tests and CI only. For a local run without periodic polls, set `PINTXOS_POLL_MINUTES=1440` instead. |
@@ -221,7 +221,8 @@ or are video/audio pages are summarized as they are and never reported as
 paywalled.
 
 Fetches impersonate a real browser (`PINTXOS_IMPERSONATE`, default
-`safari17_0`), because these sites reject plain HTTP clients before ever
+`chrome,safari,firefox`: the newest Chrome, Safari and Firefox profiles
+curl_cffi knows), because these sites reject plain HTTP clients before ever
 looking at a cookie. A challenged request is retried on the next
 profile in the list, requests to one site are spaced two seconds
 apart, and each scheduled poll re-fetches up to three items that were
