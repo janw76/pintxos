@@ -212,7 +212,9 @@ N items" re-reads articles that could not be read in full (teasers, blocked page
 items that have no summary. When the
 Feeds page shows "unreadable with login", it means either your cookies
 expired or those articles are outside your subscription; cookies only
-need re-exporting in the first case.
+need re-exporting in the first case. "Blocked by site" means the site
+refused the fetch although your cookies are saved, usually because of bot
+protection or a rate limit, so you usually do not need new cookies.
 
 Short pages that declare themselves free (schema.org `isAccessibleForFree`)
 or are video/audio pages are summarized as they are and never reported as

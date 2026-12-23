@@ -22,6 +22,8 @@ _AUTH_NOTES = {
     ),
 }
 
+_FETCH_FAILED_NOTE = "<p><em>Note: article fetch failed; summarized from feed excerpt.</em></p>"
+
 _FETCH_NOTES = {
     "teaser": (
         "<p><em>Only a teaser was available (paywall); "
@@ -543,17 +545,18 @@ def render_rss(
         fetch_status = item["fetch_status"]
         if auth == "used":
             description += _AUTH_NOTES["used"]
-        elif auth == "failed":
-            description += _AUTH_NOTES["failed"]
+        elif auth == "failed" and fetch_status != "blocked":
+            # Only a teaser points at the login; an error or unknown status does not.
+            description += (
+                _AUTH_NOTES["failed"] if fetch_status == "teaser" else _FETCH_FAILED_NOTE
+            )
         elif fetch_status in _FETCH_NOTES:
             description += _FETCH_NOTES[fetch_status]
         elif item["fallback"]:
             if auth == "missing":
                 description += _AUTH_NOTES["missing"]
             elif auth is None:
-                description += (
-                    "<p><em>Note: article fetch failed; summarized from feed excerpt.</em></p>"
-                )
+                description += _FETCH_FAILED_NOTE
         description += f"<p>Original: {item['original_title']}</p>"
         words = item["word_count"]
         topic_name = _topic_name(item)
