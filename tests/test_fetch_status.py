@@ -74,7 +74,7 @@ def test_login_failed_bucket_with_cookie_expiry():
             "text": "2 unreadable with login",
             "tooltip": (
                 "Cookies for ft.com are saved but 2 articles still came back as "
-                "a teaser or blocked. Either the cookies expired (earliest "
+                "a teaser. Either the cookies expired (earliest "
                 "expiry 2100-01-01) or those articles are not part of your "
                 "subscription."
             ),
@@ -90,9 +90,26 @@ def test_login_failed_bucket_without_cookie_expiry_says_unknown():
     )
     assert entries[0]["tooltip"] == (
         "Cookies for ft.com are saved but 2 articles still came back as a "
-        "teaser or blocked. Either the cookies expired (earliest expiry "
+        "teaser. Either the cookies expired (earliest expiry "
         "unknown) or those articles are not part of your subscription."
     )
+
+
+def test_blocked_bucket_has_no_link():
+    entries = summarize({"blocked": 2}, **_base_kwargs(total=10, domain="ft.com"))
+    assert entries == [
+        {
+            "text": "2 blocked by site",
+            "tooltip": (
+                "The site refused 2 fetches although login cookies are saved for "
+                "ft.com. This is usually the site's bot protection or a rate limit, "
+                "not the login; Pintxøs tries a few of them again on every poll. "
+                "If every article of a site is blocked, the login is worth checking."
+            ),
+            "link": None,
+            "ok": False,
+        }
+    ]
 
 
 def test_unreadable_bucket():
@@ -116,17 +133,18 @@ def test_missing_keys_count_as_zero():
     assert entries[0]["text"] == "OK"
 
 
-def test_ordering_when_all_three_buckets_nonzero():
+def test_ordering_when_all_bad_buckets_nonzero():
     entries = summarize(
-        {"paywalled": 1, "login_failed": 2, "unreadable": 3},
+        {"paywalled": 1, "login_failed": 2, "blocked": 4, "unreadable": 3},
         **_base_kwargs(total=10),
     )
     assert [e["text"] for e in entries] == [
         "1 paywalled",
         "2 unreadable with login",
+        "4 blocked by site",
         "3 unreadable",
     ]
-    assert [e["ok"] for e in entries] == [False, False, False]
+    assert [e["ok"] for e in entries] == [False, False, False, False]
 
 
 def _render(fetch_status):

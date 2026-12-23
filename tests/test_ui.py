@@ -2978,6 +2978,71 @@ def test_status_cell_shows_login_failed_when_cookies_loaded(monkeypatch):
     assert "(earliest expiry 2100-01-01)" in page
 
 
+def test_status_shows_blocked_by_site_without_check_login_link(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    with TestClient(app) as c:
+        c.post("/feeds", data={"url": "https://example.com/feed.xml"}, follow_redirects=False)
+        _insert_item(1, "g1", auth="failed", fallback=1, fetch_status="blocked")
+        write_cookies(f".example.com\tTRUE\t/\tFALSE\t{FUTURE_EXPIRY}\tsid\tabc\n")
+
+        pages = [c.get("/").text, c.get("/feeds/1").text]
+
+    for page in pages:
+        assert "1 blocked by site" in page
+        assert "check login" not in page
+        assert "unreadable with login" not in page
+        assert "1 unreadable" not in page
+
+
+def test_status_shows_blocked_and_login_failed_each_with_own_count(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    with TestClient(app) as c:
+        c.post("/feeds", data={"url": "https://example.com/feed.xml"}, follow_redirects=False)
+        _insert_item(1, "g1", auth="failed", fallback=1, fetch_status="blocked")
+        _insert_item(1, "g2", auth="failed", fallback=1, fetch_status="blocked")
+        _insert_item(1, "g3", auth="failed", fallback=1, fetch_status="teaser")
+        write_cookies(f".example.com\tTRUE\t/\tFALSE\t{FUTURE_EXPIRY}\tsid\tabc\n")
+
+        pages = [c.get("/").text, c.get("/feeds/1").text]
+
+    for page in pages:
+        assert "2 blocked by site" in page
+        assert "1 unreadable with login" in page
+
+
+def test_settings_paywall_list_omits_feed_with_only_blocked_items(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    with TestClient(app) as c:
+        for n in (1, 2):
+            c.post(
+                "/feeds",
+                data={"url": f"https://example.com/{n}.xml"},
+                follow_redirects=False,
+            )
+        _insert_item(1, "g1", auth="failed", fallback=1, fetch_status="blocked")
+        _insert_item(2, "g2", auth="failed", fallback=1, fetch_status="teaser")
+        write_cookies(f".example.com\tTRUE\t/\tFALSE\t{FUTURE_EXPIRY}\tsid\tabc\n")
+
+        page = c.get("/settings").text
+
+    paywall = page[page.index('id="paywall"') :]
+    assert 'href="/feeds/1#paywall"' not in paywall
+    assert 'href="/feeds/2#paywall"' in paywall
+
+
+def test_status_counts_failed_auth_error_as_unreadable_and_lists_it(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    with TestClient(app) as c:
+        c.post("/feeds", data={"url": "https://example.com/feed.xml"}, follow_redirects=False)
+        _insert_item(1, "g1", auth="failed", fallback=1, fetch_status="error")
+
+        page = c.get("/feeds/1").text
+
+    assert "1 unreadable" in page
+    assert 'id="unreadable"' in page
+    assert "unreadable with login" not in page
+
+
 def test_status_cell_shows_unreadable_for_error_and_null_fetch_status(monkeypatch):
     monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
     with TestClient(app) as c:
@@ -4396,3 +4461,14 @@ def test_feed_edit_hides_linkding_error_when_not_configured(monkeypatch):
     assert "Linkding write-back" not in page
     assert "Linkding answered 401" not in page
     assert "linkding" not in page.lower()
+
+
+def test_stats_paywalls_bar_shows_blocked_share(monkeypatch):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    with TestClient(app) as c:
+        c.post("/feeds", data={"url": "https://example.com/feed.xml"}, follow_redirects=False)
+        _insert_item(1, "g1", auth="failed", fetch_status="blocked")
+
+        page = c.get("/stats").text
+
+    assert 'Blocked <span class="pct">100%</span>' in page

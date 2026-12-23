@@ -4,9 +4,10 @@ Like `pintxos.feedstats`, `summary()` takes an already-open connection and never
 commits; the caller decides. All figures are computed live (no caching) over a
 fixed window of `days` UTC calendar days ending at `today` inclusive.
 
-The fetch-status bucket predicates (paywalled / login_failed / unreadable / used)
+The fetch-status bucket predicates (paywalled / login_failed / blocked /
+unreadable / used)
 are owned by `pintxos.app._BUCKET_SQL`; importing that module here would risk a
-circular import (app imports a lot), so the four predicates this module needs are
+circular import (app imports a lot), so the five predicates this module needs are
 copied below, verbatim, as `_BUCKET_CASE`. If `app._BUCKET_SQL` changes, update the
 copy here too.
 """
@@ -26,9 +27,15 @@ _BUCKET_CASE = {
         "SUM(CASE WHEN fetch_status IN ('teaser', 'blocked')"
         " AND (auth = 'missing' OR auth IS NULL) THEN 1 ELSE 0 END)"
     ),
-    "login_failed": "SUM(CASE WHEN auth = 'failed' THEN 1 ELSE 0 END)",
+    "login_failed": (
+        "SUM(CASE WHEN auth = 'failed' AND fetch_status = 'teaser' THEN 1 ELSE 0 END)"
+    ),
+    "blocked": (
+        "SUM(CASE WHEN auth = 'failed' AND fetch_status = 'blocked' THEN 1 ELSE 0 END)"
+    ),
     "unreadable": (
-        "SUM(CASE WHEN fallback = 1 AND (auth = 'missing' OR auth IS NULL)"
+        "SUM(CASE WHEN fallback = 1"
+        " AND (auth IN ('missing', 'failed') OR auth IS NULL)"
         " AND (fetch_status = 'error' OR fetch_status IS NULL) THEN 1 ELSE 0 END)"
     ),
     "used": "SUM(CASE WHEN auth = 'used' THEN 1 ELSE 0 END)",
@@ -262,5 +269,6 @@ def summary(conn: sqlite3.Connection, *, today: str | None = None, days: int = 7
             "used": buckets["used"],
             "paywalled": buckets["paywalled"],
             "login_failed": buckets["login_failed"],
+            "blocked": buckets["blocked"],
         },
     }

@@ -155,7 +155,7 @@ def test_full_dashboard_exact_dict(db):
         "b2",
         "2026-09-17T00:00:00+00:00",
         auth="failed",
-        fetch_status="error",
+        fetch_status="teaser",
     )
     add_item(
         db,
@@ -214,7 +214,7 @@ def test_full_dashboard_exact_dict(db):
             {"model": "gpt-a", "n": 3, "percent": 75},
             {"model": "gpt-b", "n": 1, "percent": 25},
         ],
-        "paywall": {"used": 1, "paywalled": 1, "login_failed": 1},
+        "paywall": {"used": 1, "paywalled": 1, "login_failed": 1, "blocked": 0},
     }
 
 
@@ -251,7 +251,7 @@ def test_empty_db_is_all_zero_no_exception(db):
     }
     assert result["topics"] == []
     assert result["models"] == []
-    assert result["paywall"] == {"used": 0, "paywalled": 0, "login_failed": 0}
+    assert result["paywall"] == {"used": 0, "paywalled": 0, "login_failed": 0, "blocked": 0}
 
 
 def test_per_day_zero_filled_and_ordered(db):
@@ -300,7 +300,7 @@ def test_muted_item_counts_for_nothing(db):
     assert result["unreadable"] == 0
     assert result["topics"] == []
     assert result["models"] == []
-    assert result["paywall"] == {"used": 0, "paywalled": 0, "login_failed": 0}
+    assert result["paywall"] == {"used": 0, "paywalled": 0, "login_failed": 0, "blocked": 0}
     assert result["feed_extremes"]["most_per_day"] == {
         "feed_id": feed_id,
         "title": "Example",
@@ -425,7 +425,10 @@ def test_buckets_match_app_bucket_sql(db):
         ("used-ok", "used", "ok", 0, 0),  # used only
         ("paywalled-missing-teaser", "missing", "teaser", 0, 0),  # paywalled (auth missing)
         ("paywalled-null-blocked", None, "blocked", 0, 0),  # paywalled (auth NULL)
-        ("login-failed", "failed", "error", 1, 0),  # login_failed; not unreadable (auth != missing/NULL)
+        ("login-failed", "failed", "teaser", 1, 0),  # login_failed only
+        ("blocked", "failed", "blocked", 1, 0),  # blocked only
+        ("unreadable-failed-error", "failed", "error", 1, 0),  # unreadable, not login_failed
+        ("unreadable-failed-null", "failed", None, 1, 0),  # unreadable, not login_failed
         ("unreadable-missing-error", "missing", "error", 1, 0),  # unreadable (fetch_status = 'error')
         ("unreadable-null-null", None, None, 1, 0),  # unreadable (fetch_status IS NULL)
         ("not-unreadable-fallback0", "missing", "error", 0, 0),  # nowhere: fallback = 0
@@ -451,7 +454,15 @@ def test_buckets_match_app_bucket_sql(db):
 
     result = summary(db, today=TODAY, days=7)
 
+    assert dict(expected_row) == {
+        "paywalled": 2,
+        "login_failed": 1,
+        "blocked": 1,
+        "unreadable": 4,
+        "used": 2,
+    }
     assert result["paywall"] == {
+        "blocked": int(expected_row["blocked"] or 0),
         "used": int(expected_row["used"] or 0),
         "paywalled": int(expected_row["paywalled"] or 0),
         "login_failed": int(expected_row["login_failed"] or 0),
