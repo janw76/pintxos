@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}Mute topic - Pintxøs{% endblock %}
+
+{% block content %}
+{% set tab = "/feeds/%d#topics"|format(feed.id) %}
+<h1>Mute topic</h1>
+<p>Feed: <strong>{{ feed.title or feed.url }}</strong><br>Topic: <strong>{{ topic_name }}</strong></p>
+{% if already_muted %}
+<p role="status">This topic is muted for this feed. You can undo this on the <a href="{{ tab }}">Topic mute tab</a>.</p>
+{% else %}
+<div><form method="post"><button type="submit" class="btn-primary">Mute this topic</button></form></div>
+<p><a href="{{ tab }}">Topic mute tab</a></p>
+{% endif %}
+{% if feed.classify_topics != 1 %}
+<p class="muted">Topic mute is switched off for this feed, so a muted topic only takes effect once it is switched on in the <a href="{{ tab }}">Topic mute tab</a>.</p>
+{% endif %}
+{% endblock %}

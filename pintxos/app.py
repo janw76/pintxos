@@ -49,7 +49,7 @@ from pintxos.poll import (
     waiting_feed_ids,
 )
 from pintxos.poll import _status as poll_status
-from pintxos.topics import TOPICS
+from pintxos.topics import TOPIC_NAMES, TOPIC_SLUGS, TOPICS
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -631,6 +631,43 @@ def feed_edit_save(
         raise HTTPException(status_code=404, detail="feed not found")
 
     return _redirect("/", msg="Saved")
+
+
+def _topic_mute_feed(conn: sqlite3.Connection, feed_id: int, topic_slug: str) -> tuple:
+    """The feed row and its muted topics; 404 for an unknown feed or topic."""
+    feed = conn.execute("SELECT * FROM feeds WHERE id = ?", (feed_id,)).fetchone()
+    if feed is None or topic_slug not in TOPIC_SLUGS:
+        raise HTTPException(status_code=404, detail="feed or topic not found")
+    try:
+        muted = json.loads(feed["mute_topics"] or "[]")
+    except ValueError:
+        muted = []
+    return feed, muted if isinstance(muted, list) else []
+
+
+# GET must never write: feed readers and link previewers open links on their own.
+@app.get("/feeds/{feed_id}/mute/{topic_slug}")
+def topic_mute_page(request: Request, feed_id: int, topic_slug: str) -> Response:
+    with db() as conn:
+        feed, muted = _topic_mute_feed(conn, feed_id, topic_slug)
+    return templates.TemplateResponse(
+        request,
+        "topic_mute.html",
+        {
+            "feed": dict(feed),
+            "topic_name": TOPIC_NAMES[topic_slug],
+            "already_muted": topic_slug in muted,
+        },
+    )
+
+
+@app.post("/feeds/{feed_id}/mute/{topic_slug}")
+def topic_mute_save(feed_id: int, topic_slug: str) -> Response:
+    with db() as conn:
+        _feed, muted = _topic_mute_feed(conn, feed_id, topic_slug)
+        ordered = [s for s, _name, _definition in TOPICS if s == topic_slug or s in muted]
+        conn.execute("UPDATE feeds SET mute_topics = ? WHERE id = ?", (json.dumps(ordered), feed_id))
+    return _redirect(f"/feeds/{feed_id}/mute/{topic_slug}")
 
 
 @app.get("/items/{item_id}")
