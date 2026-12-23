@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
+
 import feedparser
 import pytest
 from fastapi.testclient import TestClient
 
 from pintxos.app import app
 from pintxos.db import db, now
+from pintxos.topics import TOPIC_NAMES
 
 FEED_URL = "https://example.com/feed.xml"
 
@@ -263,7 +266,8 @@ def test_feed_xml_stats_line_includes_topic_for_fetched_classified_item():
 
     parsed = feedparser.parse(resp.content)
     entry = next(e for e in parsed.entries if e.title == "Headline Topic Fetched")
-    assert "About 1,200 words · 6 min read · lifestyle and leisure" in entry.description
+    assert "About 1,200 words · 6 min read · <a href=" in entry.description
+    assert f'/feeds/{feed_id}/mute/lifestyle">lifestyle and leisure</a></em>' in entry.description
 
 
 def test_feed_xml_stats_line_is_topic_only_for_fallback_classified_item():
@@ -273,7 +277,8 @@ def test_feed_xml_stats_line_is_topic_only_for_fallback_classified_item():
 
     parsed = feedparser.parse(resp.content)
     entry = next(e for e in parsed.entries if e.title == "Headline Topic Fallback")
-    assert "<em>health</em>" in entry.description
+    assert "<em><a href=" in entry.description
+    assert f'/feeds/{feed_id}/mute/health">health</a></em>' in entry.description
     assert "min read" not in entry.description
 
 
@@ -286,6 +291,67 @@ def test_feed_xml_stats_line_has_no_topic_for_unclassified_fetched_item():
     entry = next(e for e in parsed.entries if e.title == "Headline Topic Unclassified")
     assert "min read" in entry.description
     assert "min read ·" not in entry.description
+
+
+def _topic_description(base_url, *, words, topic="health", columns="*"):
+    """The rendered description of a single item, plus its feed id."""
+    from pintxos.feed_out import render_rss
+
+    feed_id, item = _seed_item("topic-link", word_count=words)
+    with db() as conn:
+        conn.execute("UPDATE items SET topic = ? WHERE id = ?", (topic, item["id"]))
+        feed = conn.execute("SELECT * FROM feeds WHERE id = ?", (feed_id,)).fetchone()
+        items = conn.execute(f"SELECT {columns} FROM items WHERE feed_id = ?", (feed_id,)).fetchall()
+    body = render_rss(feed, items, base_url=base_url)
+    return ET.fromstring(body).findtext("channel/item/description"), feed_id
+
+
+@pytest.mark.parametrize("base_url", ["https://host", "https://host/pintxos"])
+def test_render_rss_links_only_the_topic_name_after_stats(base_url):
+    description, feed_id = _topic_description(base_url, words=1200)
+    assert (
+        "<p><em>About 1,200 words · 6 min read · "
+        f'<a href="{base_url}/feeds/{feed_id}/mute/health">health</a></em></p>'
+    ) in description
+
+
+def test_render_rss_links_topic_alone_without_word_count():
+    description, feed_id = _topic_description("https://host", words=None)
+    assert f'<p><em><a href="https://host/feeds/{feed_id}/mute/health">health</a></em></p>' in description
+
+
+def test_render_rss_topic_stays_plain_without_base_url():
+    description, _ = _topic_description(None, words=1200)
+    assert "<p><em>About 1,200 words · 6 min read · health</em></p>" in description
+    assert "/mute/" not in description
+
+
+@pytest.mark.parametrize(
+    "topic, columns",
+    [
+        (None, "*"),
+        ("not-a-topic", "*"),
+        (
+            "health",
+            (
+                "id, guid, link, original_title, published_at, headline, summary, fallback, "
+                "word_count, text, model, auth, fetch_status"
+            ),
+        ),
+    ],
+)
+def test_render_rss_no_topic_and_no_link_without_known_topic(topic, columns):
+    description, _ = _topic_description("https://host", words=1200, topic=topic, columns=columns)
+    assert "<p><em>About 1,200 words · 6 min read</em></p>" in description
+    assert "/mute/" not in description
+
+
+def test_render_rss_escapes_topic_link_url_and_name(monkeypatch):
+    monkeypatch.setitem(TOPIC_NAMES, "health", "health <&>")
+    description, feed_id = _topic_description('https://host/a"&b', words=None)
+    assert (
+        f'<a href="https://host/a&quot;&amp;b/feeds/{feed_id}/mute/health">health &lt;&amp;&gt;</a>'
+    ) in description
 
 
 FULL_TEXT_SAMPLE = "AT&T said 1 < 2\n\nSecond para"
@@ -873,6 +939,24 @@ def test_item_html_and_plain_exact():
     assert "Second line" not in item_html(item, full=False)
     assert "First line" not in item_plain(item, full=False)
     assert "Second line" not in item_plain(item, full=False)
+
+
+def test_item_html_and_plain_never_link_the_topic():
+    """The item page and the copied/shared text must not carry the mute link."""
+    from pintxos.feed_out import item_html, item_plain
+
+    _, item = _seed_item("topic-plain", word_count=1200)
+    with db() as conn:
+        conn.execute("UPDATE items SET topic = 'health' WHERE id = ?", (item["id"],))
+        item = conn.execute("SELECT * FROM items WHERE id = ?", (item["id"],)).fetchone()
+
+    rendered_html = item_html(item, full=False)
+    rendered_plain = item_plain(item, full=False)
+
+    assert "<p><em>About 1,200 words · 6 min read · health</em></p>" in rendered_html
+    assert "About 1,200 words · 6 min read · health" in rendered_plain
+    assert "/mute/" not in rendered_html
+    assert "/mute/" not in rendered_plain
 
 
 def test_item_html_escapes():

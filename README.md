@@ -279,6 +279,8 @@ matched against the topics you've ticked to mute.
 - The feed's Filtered tab ("Filtered at last poll") shows every item dropped by either
   mechanism and why. Ad-filtered and muted-topic rows carry a Summarize
   button to release that one item into the output feed anyway.
+- The topic shown in a feed item is a link to a page with one button that
+  mutes that topic for that feed.
 
 IPTC Media Topics vocabulary © IPTC (https://iptc.org/), used under CC BY 4.0.
 Icons from Lucide (https://lucide.dev/), used under the ISC license.
