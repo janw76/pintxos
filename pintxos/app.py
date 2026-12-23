@@ -49,12 +49,12 @@ from pintxos.poll import (
     waiting_feed_ids,
 )
 from pintxos.poll import _status as poll_status
-from pintxos.topics import TOPICS
+from pintxos.topics import TOPIC_NAMES, TOPIC_SLUGS, TOPICS
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
-# ponytail: the four fetch-status buckets, written once and shared by the feeds-table
+# ponytail: the five fetch-status buckets, written once and shared by the feeds-table
 # query (_load_feed_rows, column prefix "i.") and the single-feed query
 # (feed_edit_page, no prefix) so the two pages can never disagree on the numbers.
 # Semantics match pintxos.fetch_status.summarize()'s expectations exactly.
@@ -63,9 +63,11 @@ _BUCKET_SQL = {
         "SUM({i}fetch_status IN ('teaser', 'blocked') "
         "AND ({i}auth = 'missing' OR {i}auth IS NULL))"
     ),
-    "login_failed": "SUM({i}auth = 'failed')",
+    "login_failed": "SUM({i}auth = 'failed' AND {i}fetch_status = 'teaser')",
+    "blocked": "SUM({i}auth = 'failed' AND {i}fetch_status = 'blocked')",
     "unreadable": (
-        "SUM({i}fallback = 1 AND ({i}auth = 'missing' OR {i}auth IS NULL) "
+        "SUM({i}fallback = 1 "
+        "AND ({i}auth IN ('missing', 'failed') OR {i}auth IS NULL) "
         "AND ({i}fetch_status = 'error' OR {i}fetch_status IS NULL))"
     ),
     "used": "SUM({i}auth = 'used')",
@@ -73,7 +75,7 @@ _BUCKET_SQL = {
 
 
 def _bucket_sql(i: str) -> str:
-    """The four bucket expressions as 'expr AS name' clauses, column-prefixed by i."""
+    """The five bucket expressions as 'expr AS name' clauses, column-prefixed by i."""
     return ", ".join(f"{expr.format(i=i)} AS {name}" for name, expr in _BUCKET_SQL.items())
 
 
@@ -398,6 +400,7 @@ def feed_edit_page(request: Request, feed_id: int) -> Response:
             {
                 "paywalled": counts["paywalled"] or 0,
                 "login_failed": counts["login_failed"] or 0,
+                "blocked": counts["blocked"] or 0,
                 "unreadable": counts["unreadable"] or 0,
                 "used": counts["used"] or 0,
             },
@@ -633,6 +636,43 @@ def feed_edit_save(
     return _redirect("/", msg="Saved")
 
 
+def _topic_mute_feed(conn: sqlite3.Connection, feed_id: int, topic_slug: str) -> tuple:
+    """The feed row and its muted topics; 404 for an unknown feed or topic."""
+    feed = conn.execute("SELECT * FROM feeds WHERE id = ?", (feed_id,)).fetchone()
+    if feed is None or topic_slug not in TOPIC_SLUGS:
+        raise HTTPException(status_code=404, detail="feed or topic not found")
+    try:
+        muted = json.loads(feed["mute_topics"] or "[]")
+    except ValueError:
+        muted = []
+    return feed, muted if isinstance(muted, list) else []
+
+
+# GET must never write: feed readers and link previewers open links on their own.
+@app.get("/feeds/{feed_id}/mute/{topic_slug}")
+def topic_mute_page(request: Request, feed_id: int, topic_slug: str) -> Response:
+    with db() as conn:
+        feed, muted = _topic_mute_feed(conn, feed_id, topic_slug)
+    return templates.TemplateResponse(
+        request,
+        "topic_mute.html",
+        {
+            "feed": dict(feed),
+            "topic_name": TOPIC_NAMES[topic_slug],
+            "already_muted": topic_slug in muted,
+        },
+    )
+
+
+@app.post("/feeds/{feed_id}/mute/{topic_slug}")
+def topic_mute_save(feed_id: int, topic_slug: str) -> Response:
+    with db() as conn:
+        _feed, muted = _topic_mute_feed(conn, feed_id, topic_slug)
+        ordered = [s for s, _name, _definition in TOPICS if s == topic_slug or s in muted]
+        conn.execute("UPDATE feeds SET mute_topics = ? WHERE id = ?", (json.dumps(ordered), feed_id))
+    return _redirect(f"/feeds/{feed_id}/mute/{topic_slug}")
+
+
 @app.get("/items/{item_id}")
 def item_page(request: Request, item_id: int) -> Response:
     with db() as conn:
@@ -692,6 +732,7 @@ def _load_feed_rows(request: Request, feed_id: int | None = None) -> list[dict]:
             feed["retry_skipped"] = is_retry_skipped_note(feed["last_error"])
             paywalled = feed.pop("paywalled") or 0
             login_failed = feed.pop("login_failed") or 0
+            blocked = feed.pop("blocked") or 0
             unreadable = feed.pop("unreadable") or 0
             used = feed.pop("used") or 0
             # ponytail: one extra query per feed for the latest item link/domain;
@@ -703,6 +744,7 @@ def _load_feed_rows(request: Request, feed_id: int | None = None) -> list[dict]:
                 {
                     "paywalled": paywalled,
                     "login_failed": login_failed,
+                    "blocked": blocked,
                     "unreadable": unreadable,
                     "used": used,
                 },

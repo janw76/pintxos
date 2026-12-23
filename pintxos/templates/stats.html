@@ -156,12 +156,13 @@
   <section class="card wide">
     <h2>Paywalls</h2>
     {% set pw = s.paywall %}
-    {% set pw_total = pw.used + pw.paywalled + pw.login_failed %}
+    {% set pw_total = pw.used + pw.paywalled + pw.login_failed + pw.blocked %}
     {% if pw_total %}
     {% set pw_rows = [
       {'name': 'Got in', 'colour': 'var(--accent)', 'percent': (100 * pw.used / pw_total) | round | int},
       {'name': 'Paywalled', 'colour': '#c3ccd9', 'percent': (100 * pw.paywalled / pw_total) | round | int},
       {'name': 'Login failed', 'colour': '#f6c8a0', 'percent': (100 * pw.login_failed / pw_total) | round | int},
+      {'name': 'Blocked', 'colour': '#d4b8f0', 'percent': (100 * pw.blocked / pw_total) | round | int},
     ] %}
     {{ stacked(pw_rows, 'name') }}
     <p class="note">Pintxøs got past the paywall {{ pw.used }} time{{ 's' if pw.used != 1 }}.</p>

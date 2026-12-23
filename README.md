@@ -212,7 +212,9 @@ N items" re-reads articles that could not be read in full (teasers, blocked page
 items that have no summary. When the
 Feeds page shows "unreadable with login", it means either your cookies
 expired or those articles are outside your subscription; cookies only
-need re-exporting in the first case.
+need re-exporting in the first case. "Blocked by site" means the site
+refused the fetch although your cookies are saved, usually because of bot
+protection or a rate limit, so you usually do not need new cookies.
 
 Short pages that declare themselves free (schema.org `isAccessibleForFree`)
 or are video/audio pages are summarized as they are and never reported as
@@ -279,6 +281,8 @@ matched against the topics you've ticked to mute.
 - The feed's Filtered tab ("Filtered at last poll") shows every item dropped by either
   mechanism and why. Ad-filtered and muted-topic rows carry a Summarize
   button to release that one item into the output feed anyway.
+- The topic shown in a feed item is a link to a page with one button that
+  mutes that topic for that feed.
 
 IPTC Media Topics vocabulary © IPTC (https://iptc.org/), used under CC BY 4.0.
 Icons from Lucide (https://lucide.dev/), used under the ISC license.
