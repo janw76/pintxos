@@ -215,7 +215,7 @@
       <li>Click the Cookie-Editor icon, choose <b>Export</b>, then <b>Netscape</b>. The cookies are now on your clipboard.</li>
       <li>Open the feed from the Feeds page, go to its <b>Paywall</b> tab, paste the cookies and click <b>Save</b>. Repeat for each site.</li>
     </ol>
-    <p class="muted">Pintxøs uses the new cookies on the next poll. On a feed's Edit page, "Retry N items" re-reads articles that could not be read in full (teasers, blocked pages, failed fetches) and summarizes items that have no summary. When the Feeds page shows "unreadable with login", it means either your cookies expired or those articles are outside your subscription; cookies only need re-exporting in the first case.</p>
+    <p class="muted">Pintxøs uses the new cookies on the next poll. On a feed's Edit page, "Retry N items" re-reads articles that could not be read in full (teasers, blocked pages, failed fetches) and summarizes items that have no summary. When the Feeds page shows "unreadable with login", it means either your cookies expired or those articles are outside your subscription; cookies only need re-exporting in the first case. "Blocked by site" means the site refused the fetch although your cookies are saved, usually because of bot protection or a rate limit, so you usually do not need new cookies.</p>
   </details>
   {% if not cookie_domains %}
   {% if cookie_file_exists %}

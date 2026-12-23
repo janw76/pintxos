@@ -54,7 +54,7 @@ from pintxos.topics import TOPIC_NAMES, TOPIC_SLUGS, TOPICS
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
-# ponytail: the four fetch-status buckets, written once and shared by the feeds-table
+# ponytail: the five fetch-status buckets, written once and shared by the feeds-table
 # query (_load_feed_rows, column prefix "i.") and the single-feed query
 # (feed_edit_page, no prefix) so the two pages can never disagree on the numbers.
 # Semantics match pintxos.fetch_status.summarize()'s expectations exactly.
@@ -63,9 +63,11 @@ _BUCKET_SQL = {
         "SUM({i}fetch_status IN ('teaser', 'blocked') "
         "AND ({i}auth = 'missing' OR {i}auth IS NULL))"
     ),
-    "login_failed": "SUM({i}auth = 'failed')",
+    "login_failed": "SUM({i}auth = 'failed' AND {i}fetch_status = 'teaser')",
+    "blocked": "SUM({i}auth = 'failed' AND {i}fetch_status = 'blocked')",
     "unreadable": (
-        "SUM({i}fallback = 1 AND ({i}auth = 'missing' OR {i}auth IS NULL) "
+        "SUM({i}fallback = 1 "
+        "AND ({i}auth IN ('missing', 'failed') OR {i}auth IS NULL) "
         "AND ({i}fetch_status = 'error' OR {i}fetch_status IS NULL))"
     ),
     "used": "SUM({i}auth = 'used')",
@@ -73,7 +75,7 @@ _BUCKET_SQL = {
 
 
 def _bucket_sql(i: str) -> str:
-    """The four bucket expressions as 'expr AS name' clauses, column-prefixed by i."""
+    """The five bucket expressions as 'expr AS name' clauses, column-prefixed by i."""
     return ", ".join(f"{expr.format(i=i)} AS {name}" for name, expr in _BUCKET_SQL.items())
 
 
@@ -398,6 +400,7 @@ def feed_edit_page(request: Request, feed_id: int) -> Response:
             {
                 "paywalled": counts["paywalled"] or 0,
                 "login_failed": counts["login_failed"] or 0,
+                "blocked": counts["blocked"] or 0,
                 "unreadable": counts["unreadable"] or 0,
                 "used": counts["used"] or 0,
             },
@@ -729,6 +732,7 @@ def _load_feed_rows(request: Request, feed_id: int | None = None) -> list[dict]:
             feed["retry_skipped"] = is_retry_skipped_note(feed["last_error"])
             paywalled = feed.pop("paywalled") or 0
             login_failed = feed.pop("login_failed") or 0
+            blocked = feed.pop("blocked") or 0
             unreadable = feed.pop("unreadable") or 0
             used = feed.pop("used") or 0
             # ponytail: one extra query per feed for the latest item link/domain;
@@ -740,6 +744,7 @@ def _load_feed_rows(request: Request, feed_id: int | None = None) -> list[dict]:
                 {
                     "paywalled": paywalled,
                     "login_failed": login_failed,
+                    "blocked": blocked,
                     "unreadable": unreadable,
                     "used": used,
                 },

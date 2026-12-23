@@ -118,6 +118,8 @@ def _seed_fetch_status_cases():
             ("blocked", "Blocked", None, "blocked"),
             ("used-teaser", "UsedTeaser", "used", "teaser"),
             ("failed-blocked", "FailedBlocked", "failed", "blocked"),
+            ("failed-teaser", "FailedTeaser", "failed", "teaser"),
+            ("failed-error", "FailedError", "failed", "error"),
             ("error", "Error", None, "error"),
         ]
         for guid, headline, auth, fetch_status in rows:
@@ -150,13 +152,15 @@ NOTES = {
     [
         (_seed_auth_cases, None, "Headline Used", "used"),
         (_seed_auth_cases, None, "Headline Missing", "missing"),
-        (_seed_auth_cases, None, "Headline Failed", "failed"),
+        (_seed_auth_cases, None, "Headline Failed", "null_fallback"),
         (_seed, "/feeds/1.xml", "Headline Two", "null_fallback"),
         (_seed, "/feeds/1.xml", "Headline One", None),
         (_seed_fetch_status_cases, None, "Headline Teaser", "teaser"),
         (_seed_fetch_status_cases, None, "Headline Blocked", "blocked"),
         (_seed_fetch_status_cases, None, "Headline UsedTeaser", "used"),
-        (_seed_fetch_status_cases, None, "Headline FailedBlocked", "failed"),
+        (_seed_fetch_status_cases, None, "Headline FailedBlocked", "blocked"),
+        (_seed_fetch_status_cases, None, "Headline FailedTeaser", "failed"),
+        (_seed_fetch_status_cases, None, "Headline FailedError", "null_fallback"),
         (_seed_fetch_status_cases, None, "Headline Error", "null_fallback"),
     ],
 )
