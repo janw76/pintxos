@@ -132,12 +132,17 @@ def _get(url: str) -> curl_cffi.requests.Response:
         wait = _last_request.get(host, 0.0) + _HOST_PAUSE - time.monotonic()
         if wait > 0:
             time.sleep(wait)
-        resp = _clients[attempt % len(_clients)].get(url)
+        client = _clients[attempt % len(_clients)]
+        resp = client.get(url)
         _last_request[host] = time.monotonic()
         if resp.status_code != 403 or resp.headers.get("cf-mitigated") != "challenge":
             return resp
-        if attempt + 1 < _CHALLENGE_ATTEMPTS:
-            log.info("cloudflare challenge on %s, retrying", url)
+        log.info(
+            "cloudflare challenge on %s (profile %s), %s",
+            url,
+            getattr(client, "impersonate", None) or "none",
+            "retrying" if attempt + 1 < _CHALLENGE_ATTEMPTS else "giving up",
+        )
     return resp
 
 

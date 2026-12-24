@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import http.cookiejar
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -1798,10 +1801,12 @@ def test_make_client_impersonation(profile, expect_impersonate, expect_pintxos_u
 def _reset_client_jar(monkeypatch):
     """Cookie-jar tests must not leak the installed jar across test order."""
     monkeypatch.setattr(poll, "_client_jar", None)
-    poll._clients[0].cookies = curl_cffi.requests.Cookies()
+    for client in poll._clients:
+        client.cookies = curl_cffi.requests.Cookies()
     yield
     poll._client_jar = None
-    poll._clients[0].cookies = curl_cffi.requests.Cookies()
+    for client in poll._clients:
+        client.cookies = curl_cffi.requests.Cookies()
 
 
 @pytest.fixture
@@ -1820,17 +1825,21 @@ def test_get_installs_jar_on_client_and_clears_it_when_file_removed(_reset_clien
 
     poll._get("https://www.example.com/a")
 
-    assert poll._clients[0].cookies.get("sid", domain=".example.com") == "abc"
-    installed_jar = poll._clients[0].cookies.jar
+    for client in poll._clients:
+        assert client.cookies.get("sid", domain=".example.com") == "abc"
+    # Each session copies what it is given, so identity is per client.
+    installed_jars = [client.cookies.jar for client in poll._clients]
 
     # Cookies file is unchanged, so the second call must not reinstall the jar.
     poll._get("https://www.example.com/a")
-    assert poll._clients[0].cookies.jar is installed_jar
+    for client, installed_jar in zip(poll._clients, installed_jars):
+        assert client.cookies.jar is installed_jar
 
     cookie_path().unlink()
 
     poll._get("https://www.example.com/a")
-    assert len(poll._clients[0].cookies) == 0
+    for client in poll._clients:
+        assert len(client.cookies) == 0
 
 
 # --- Cloudflare challenge retry across profiles ------------------------------------
@@ -1839,7 +1848,9 @@ def test_get_installs_jar_on_client_and_clears_it_when_file_removed(_reset_clien
 class FakeClient:
     """Stands in for a curl_cffi Session: returns responses from a scripted list."""
 
-    def __init__(self, responses):
+    def __init__(self, responses, impersonate=None):
+        if impersonate:
+            self.impersonate = impersonate
         self._responses = list(responses)
         self.calls = 0
 
@@ -1878,6 +1889,39 @@ def test_get_retries_challenge_then_succeeds(_reset_client_jar, _reset_last_requ
 
     assert resp.status_code == 200
     assert sleeps == [poll._HOST_PAUSE]
+
+
+def test_get_logs_challenged_profile_then_success(_reset_client_jar, _reset_last_request, monkeypatch, caplog):
+    first = FakeClient([_challenge_response()], impersonate="chrome")
+    second = FakeClient([_ok_response()], impersonate="safari")
+    monkeypatch.setattr(poll, "_clients", [first, second])
+    monkeypatch.setattr(poll.time, "sleep", lambda s: None)
+
+    with caplog.at_level("INFO", logger="pintxos"):
+        poll._get("https://example.com/a")
+
+    assert [r.getMessage() for r in caplog.records] == [
+        "cloudflare challenge on https://example.com/a (profile chrome), retrying",
+    ]
+
+
+def test_get_logs_every_challenged_attempt_and_giving_up(
+    _reset_client_jar, _reset_last_request, monkeypatch, caplog
+):
+    chrome = FakeClient([_challenge_response(), _challenge_response()], impersonate="chrome")
+    off = FakeClient([_challenge_response()])
+    monkeypatch.setattr(poll, "_clients", [chrome, off])
+    monkeypatch.setattr(poll.time, "sleep", lambda s: None)
+
+    with caplog.at_level("INFO", logger="pintxos"):
+        poll._get("https://example.com/a")
+
+    prefix = "cloudflare challenge on https://example.com/a"
+    assert [r.getMessage() for r in caplog.records] == [
+        f"{prefix} (profile chrome), retrying",
+        f"{prefix} (profile none), retrying",
+        f"{prefix} (profile chrome), giving up",
+    ]
 
 
 def test_get_gives_up_after_all_challenge_attempts(_reset_client_jar, _reset_last_request, monkeypatch):
@@ -1967,6 +2011,18 @@ def test_get_paces_requests_to_same_host(
     poll._get(url2)
 
     assert sleeps == pytest.approx(expected_sleeps)
+
+
+def test_default_profiles_are_current_browsers():
+    assert DEFAULTS["PINTXOS_IMPERSONATE"] == "chrome,safari,firefox"
+    # poll builds its clients at import, so import it afresh with the variable unset.
+    env = {k: v for k, v in os.environ.items() if k != "PINTXOS_IMPERSONATE"}
+    code = "from pintxos import poll; print(poll._profiles, [c.impersonate for c in poll._clients])"
+    out = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True, timeout=60
+    ).stdout.strip()
+    names = "['chrome', 'safari', 'firefox']"
+    assert out == f"{names} {names}"
 
 
 @pytest.mark.parametrize(

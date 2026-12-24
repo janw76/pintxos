@@ -51,8 +51,9 @@ DEFAULTS: dict[str, str | None] = {
     "PINTXOS_PORT": "8000",
     # Environment-only: curl_cffi browser profile used for all fetches; empty disables
     # impersonation. May be a comma-separated list of profiles, tried in order when a
-    # request is challenged.
-    "PINTXOS_IMPERSONATE": "safari17_0",
+    # request is challenged. The default names are curl_cffi aliases, each meaning the
+    # newest profile of that browser it knows.
+    "PINTXOS_IMPERSONATE": "chrome,safari,firefox",
 }
 
 
