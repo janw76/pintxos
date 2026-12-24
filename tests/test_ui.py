@@ -2126,6 +2126,69 @@ def test_feed_xml_warning_link_uses_base_url_setting(monkeypatch):
     assert link.startswith("https://example.test")
 
 
+def _pages_with_base_links(c) -> tuple[str, str, str]:
+    """The feed XML (one item, a volume and a pause warning), the output OPML and the Feeds page."""
+    c.post("/feeds", data={"url": "https://example.com/feed.xml"}, follow_redirects=False)
+    _insert_item(1, "g1")
+    with db() as conn:
+        conn.execute("UPDATE items SET topic = 'health' WHERE id = 1")
+        feedstats.bump(conn, 1, summaries=100, day=feedstats.today())
+        conn.execute(
+            "INSERT INTO settings(key, value) "
+            "VALUES ('PINTXOS_PAUSED_UNTIL', '2026-09-11T09:00:00+00:00')"
+        )
+    return c.get("/feeds/1.xml").text, c.get("/feeds.opml?output=1").text, c.get("/").text
+
+
+def _assert_links_use_base(pages: tuple[str, str, str], base: str) -> None:
+    feed, opml, index = pages
+    for path in ("/items/1", "/feeds/1/mute/health", "/settings", "/feeds/1<"):
+        assert f"{base}{path}" in feed
+    assert f'xmlUrl="{base}/feeds/1.xml"' in opml
+    assert f"pintxosCopy(this, '{base}/feeds/1.xml')" in index
+    host = base.split("://")[1].split("/")[0]
+    for page in pages:
+        assert f"{base}//" not in page
+        assert f"{host}//" not in page
+
+
+@pytest.mark.parametrize("source", ["env", "db"])
+@pytest.mark.parametrize(
+    ("configured", "base"),
+    [
+        ("https://example.test", "https://example.test"),
+        ("https://example.test/", "https://example.test"),
+        ("https://example.test///", "https://example.test"),
+        ("  https://example.test/ ", "https://example.test"),
+        ("https://example.test/pintxos/", "https://example.test/pintxos"),
+    ],
+)
+def test_base_url_trailing_slash_ignored_in_links(monkeypatch, source, configured, base):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    with TestClient(app) as c:
+        if source == "env":
+            monkeypatch.setenv("PINTXOS_BASE_URL", configured)
+        else:
+            monkeypatch.delenv("PINTXOS_BASE_URL", raising=False)
+            with db() as conn:
+                conn.execute(
+                    "INSERT INTO settings(key, value) VALUES ('PINTXOS_BASE_URL', ?)",
+                    (configured,),
+                )
+        _assert_links_use_base(_pages_with_base_links(c), base)
+
+
+@pytest.mark.parametrize("configured", [None, "", "   ", "/", "///", " / / "])
+def test_base_url_blank_falls_back_to_request_address(monkeypatch, configured):
+    monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
+    if configured is None:
+        monkeypatch.delenv("PINTXOS_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("PINTXOS_BASE_URL", configured)
+    with TestClient(app) as c:
+        _assert_links_use_base(_pages_with_base_links(c), "http://testserver")
+
+
 def test_feed_edit_post_patterns_mode_off_stores_zero(monkeypatch):
     monkeypatch.setattr(app_module, "poll_one", lambda feed_id: None)
     with TestClient(app) as c:
