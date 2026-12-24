@@ -143,11 +143,19 @@ def health() -> dict:
     return {"ok": True, "feeds": feeds, "version": pintxos.__version__}
 
 
+def _link_base(request: Request, conn: sqlite3.Connection) -> str:
+    """Address that links are built from, without a trailing slash: the configured
+    base address, or the request's own when that is unset or blank.
+    """
+    configured = (get_setting("PINTXOS_BASE_URL", conn) or "").strip().rstrip("/ \t\r\n")
+    return configured or str(request.base_url).rstrip("/")
+
+
 @app.get("/feeds.opml")
 def feeds_opml(request: Request, output: int = 0) -> Response:
     with db() as conn:
         feeds = conn.execute("SELECT id, url, title FROM feeds ORDER BY id").fetchall()
-        base_url = get_setting("PINTXOS_BASE_URL", conn) or str(request.base_url).rstrip("/")
+        base_url = _link_base(request, conn)
     root = ET.Element("opml", version="2.0")
     ET.SubElement(ET.SubElement(root, "head"), "title").text = "Pintx\u00f8s feeds"
     body = ET.SubElement(root, "body")
@@ -242,7 +250,7 @@ def feed_xml(request: Request, feed_id: int) -> Response:
             (feed_id, int(get_setting("PINTXOS_ITEMS_PER_FEED", conn))),
         ).fetchall()
         full_text = is_truthy(get_setting("PINTXOS_FULL_TEXT", conn))
-        base_url = get_setting("PINTXOS_BASE_URL", conn) or str(request.base_url).rstrip("/")
+        base_url = _link_base(request, conn)
         settings_url = f"{base_url}/settings"
         day = feedstats.today()
 
@@ -723,7 +731,7 @@ def _load_feed_rows(request: Request, feed_id: int | None = None) -> list[dict]:
     sql += " GROUP BY f.id ORDER BY f.id"
     with db() as conn:
         rows = conn.execute(sql, params).fetchall()
-        base_url = get_setting("PINTXOS_BASE_URL", conn) or str(request.base_url).rstrip("/")
+        base_url = _link_base(request, conn)
         jar = get_jar()
         feeds = []
         for row in rows:
